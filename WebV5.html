@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>iPad Stable Browser Prototype</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<style>
+body { margin:0; font-family: Arial; height:100vh; display:flex; flex-direction: column; }
+#toolbar { display:flex; padding:5px; background:#ddd; flex-shrink:0; }
+#toolbar input { flex:1; padding:6px; font-size:16px; }
+#toolbar button { margin-left:5px; padding:6px 10px; font-size:16px; }
+#tabs { display:flex; background:#eee; padding:2px; overflow-x:auto; flex-shrink:0; }
+.tab { display:flex; align-items:center; padding:5px 10px; border:1px solid #ccc; cursor:pointer; margin-right:2px; white-space:nowrap; }
+.tab.active { background:#fff; border-bottom:none; }
+.tab button { margin-left:5px; font-weight:bold; cursor:pointer; }
+#views { flex:1; position:relative; }
+#views iframe { position:absolute; top:0; left:0; width:100%; height:100%; border:none; }
+#ruler { position:fixed; top:50px; left:50px; width:500px; height:50px; background-color:yellow; opacity:0.5; cursor:move; z-index:9999; display:none; }
+#settingsModal { position:fixed; top:50px; left:50%; transform:translateX(-50%); background:#fff; padding:20px; border:2px solid #000; z-index:10000; display:none; max-width:90%; box-sizing:border-box; }
+#chatgptPanel { position:fixed; bottom:0; right:0; width:300px; height:400px; background:#f4f4f4; border:2px solid #000; display:none; z-index:10001; flex-direction:column; }
+#chatgptMessages { flex:1; overflow-y:auto; padding:5px; border-bottom:1px solid #ccc; }
+#chatInput { width:100%; height:60px; box-sizing:border-box; }
+#sendBtn { width:100%; }
+</style>
+</head>
+<body>
+
+<div id="toolbar">
+  <input id="url" placeholder="Enter search term or URL">
+  <button onclick="go()">Go</button>
+  <button onclick="addTab()">+</button>
+  <button onclick="openSettings()">⚙️</button>
+  <button onclick="toggleChatGPT()">🤖</button>
+</div>
+
+<div id="tabs"></div>
+<div id="views"><iframe id="mainIframe" src=""></iframe></div>
+
+<div id="ruler">RULER</div>
+
+<div id="settingsModal">
+  <h3>Settings</h3>
+  <label>Search engine:
+    <select id="searchEngine">
+      <option value="https://lite.qwant.com/?q=" selected>Qwant Lite (Bing-like)</option>
+      <option value="https://duckduckgo.com/?q=">DuckDuckGo</option>
+      <option value="https://en.wikipedia.org/wiki/">Wikipedia</option>
+    </select>
+  </label><br><br>
+  <label>Ruler color:
+    <input type="color" id="rulerColor" value="#FF0">
+  </label><br><br>
+  <button onclick="toggleRuler()">Toggle Ruler</button>
+  <button onclick="resetRuler()">Reset Ruler</button>
+  <button onclick="closeSettings()">Close</button>
+</div>
+
+<div id="chatgptPanel">
+  <div id="chatgptMessages"></div>
+  <textarea id="chatInput" placeholder="Type a message..."></textarea>
+  <button id="sendBtn" onclick="sendChat()">Send</button>
+</div>
+
+<script>
+// --- Tabs ---
+let tabs = JSON.parse(localStorage.getItem('tabs') || '["https://lite.qwant.com/?q="]');
+let activeTab = parseInt(localStorage.getItem('activeTab') || '0');
+const iframe = document.getElementById('mainIframe');
+
+function renderTabs() {
+  const tabsDiv = document.getElementById('tabs');
+  tabsDiv.innerHTML = '';
+  tabs.forEach((url,i)=>{
+    const tab = document.createElement('div');
+    tab.className = 'tab'+(i===activeTab?' active':'');
+    
+    const span = document.createElement('span');
+    span.textContent = url.split('/')[2] || url;
+    span.style.flex='1';
+    span.onclick = ()=>{ switchTab(i); }
+    tab.appendChild(span);
+    
+    const closeBtn = document.createElement('button');
+    closeBtn.textContent = 'x';
+    closeBtn.onclick = (e)=>{ e.stopPropagation(); closeTab(i); };
+    tab.appendChild(closeBtn);
+    
+    tabsDiv.appendChild(tab);
+  });
+  updateIframe();
+}
+
+function updateIframe() {
+  const url = tabs[activeTab];
+  // Only load iframe for safe sites
+  if(url.includes('duckduckgo.com') || url.includes('qwant.com') || url.includes('wikipedia.org')){
+    iframe.src = url;
+  } else {
+    // unsafe sites open externally
+    iframe.src = 'about:blank';
+  }
+}
+
+function addTab(url='https://lite.qwant.com/?q='){ tabs.push(url); activeTab=tabs.length-1; renderTabs(); saveTabs(); }
+
+function closeTab(i){
+  tabs.splice(i,1);
+  if(tabs.length===0) tabs.push('https://lite.qwant.com/?q=');
+  if(activeTab >= i) activeTab=Math.max(0, activeTab-1);
+  renderTabs();
+  saveTabs();
+}
+
+function switchTab(i){
+  activeTab = i;
+  renderTabs();
+  saveTabs();
+}
+
+function go(){ 
+  let input = document.getElementById('url').value.trim();
+  if(!input) return;
+  let engine = document.getElementById('searchEngine').value;
+  if(!/^https?:\/\//i.test(input)){ input = engine + encodeURIComponent(input); }
+
+  // If site not safe for iframe, open externally
+  if(!input.includes('duckduckgo.com') && !input.includes('qwant.com') && !input.includes('wikipedia.org')){
+    window.open(input,'_blank');
+    document.getElementById('url').value='';
+    return;
+  }
+
+  tabs[activeTab] = input;
+  renderTabs();
+  saveTabs();
+  document.getElementById('url').value='';
+}
+
+function saveTabs(){ localStorage.setItem('tabs',JSON.stringify(tabs)); localStorage.setItem('activeTab',activeTab); }
+
+// --- Settings & Ruler ---
+function openSettings(){ document.getElementById('settingsModal').style.display='block'; }
+function closeSettings(){ document.getElementById('settingsModal').style.display='none'; }
+
+let ruler=document.getElementById('ruler');
+function toggleRuler(){ ruler.style.display = (ruler.style.display==='none')?'block':'none'; }
+function resetRuler(){ ruler.style.top='50px'; ruler.style.left='50px'; ruler.style.width='500px'; ruler.style.height='50px'; ruler.style.backgroundColor=document.getElementById('rulerColor').value; }
+
+// Draggable (touch + mouse)
+let offsetX, offsetY, dragging=false;
+ruler.addEventListener('mousedown', e => { dragging=true; offsetX=e.offsetX; offsetY=e.offsetY; });
+document.addEventListener('mousemove', e => { if(dragging){ ruler.style.left=(e.pageX-offsetX)+'px'; ruler.style.top=(e.pageY-offsetY)+'px'; }});
+document.addEventListener('mouseup', ()=>dragging=false);
+ruler.addEventListener('touchstart', e => { dragging = true; const touch = e.touches[0]; offsetX = touch.clientX - ruler.offsetLeft; offsetY = touch.clientY - ruler.offsetTop; });
+document.addEventListener('touchmove', e => { if(dragging){ const touch = e.touches[0]; ruler.style.left = (touch.clientX - offsetX) + 'px'; ruler.style.top = (touch.clientY - offsetY) + 'px'; }});
+document.addEventListener('touchend', ()=>dragging=false);
+document.getElementById('rulerColor').addEventListener('change',e=>{ruler.style.backgroundColor=e.target.value;});
+
+// --- ChatGPT ---
+let chatVisible = false;
+function toggleChatGPT(){ chatVisible=!chatVisible; document.getElementById('chatgptPanel').style.display=chatVisible?'flex':'none'; }
+
+async function sendChat(){
+  const input = document.getElementById('chatInput').value;
+  if(!input) return appendMessage('System','Type a message first!');
+  appendMessage('You', input);
+  document.getElementById('chatInput').value='';
+  
+  try {
+    const reply = "Mock AI response: replace with OpenAI API for real ChatGPT.";
+    await new Promise(r=>setTimeout(r,300));
+    appendMessage('GPT', reply);
+  } catch(err){
+    appendMessage('System','Error: '+err.message);
+  }
+}
+
+function appendMessage(sender,text){
+  const div=document.createElement('div');
+  div.innerHTML=`<b>${sender}:</b> ${text}`;
+  document.getElementById('chatgptMessages').appendChild(div);
+  document.getElementById('chatgptMessages').scrollTop = 1e6;
+}
+
+// --- Initialize ---
+renderTabs();
+</script>
+
+</body>
+</html>
